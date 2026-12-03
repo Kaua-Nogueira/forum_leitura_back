@@ -115,7 +115,7 @@ class SeriesController extends Controller
         }
 
         $series = ReadingSeries::findOrFail($id);
-        $isOwner = $series->author_id === $user->id && $user->hasRole('COLUMNIST', 'MODERATOR', 'ADMIN');
+        $isOwner = (int) $series->author_id === (int) $user->id;
         if (!$isOwner && !$user->hasRole('MODERATOR', 'ADMIN')) {
             return response()->json(['message' => 'Você não tem permissão para editar esta série.'], 403);
         }
