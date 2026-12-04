@@ -53,6 +53,8 @@ Route::post('/series/{seriesId}/entries/{entryId}/toggle-read', [SeriesControlle
 Route::post('/media/upload', [MediaController::class, 'upload']);
 Route::get('/media/{filename}', [MediaController::class, 'show']);
 Route::post('/bookmarks/toggle', [PlatformController::class, 'toggleBookmark']);
+Route::post('/margin-notes', [PlatformController::class, 'createMarginNote']);
+Route::delete('/margin-notes/{id}', [PlatformController::class, 'deleteMarginNote']);
 
 // Rede Social (Seguir Pessoas) & Chat Privado (Mensagens Diretas)
 Route::get('/social/overview', [SocialChatController::class, 'overview']);

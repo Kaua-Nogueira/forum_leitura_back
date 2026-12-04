@@ -17,6 +17,7 @@ use App\Models\Upvote;
 use App\Models\User;
 use App\Models\UserBookmark;
 use App\Models\UserFollow;
+use App\Models\UserMarginNote;
 use App\Models\UserNotification;
 use App\Models\Work;
 use Illuminate\Http\JsonResponse;
@@ -196,6 +197,13 @@ class PlatformController extends Controller
                 ->all()
             : [];
 
+        $marginNotes = ($currentUser && Schema::hasTable('user_margin_notes'))
+            ? UserMarginNote::where('user_id', $currentUser->id)
+                ->orderByDesc('created_at')
+                ->limit(200)
+                ->get()
+            : collect([]);
+
         return response()->json([
             'categories' => $categories,
             'works' => $works,
@@ -211,6 +219,7 @@ class PlatformController extends Controller
             'notifications' => $notifications,
             'bookmarks' => $bookmarks,
             'read_series_entry_ids' => $readSeriesEntryIds,
+            'margin_notes' => $marginNotes,
         ]);
     }
 
@@ -906,6 +915,55 @@ class PlatformController extends Controller
         return response()->json([
             'bookmarked' => $bookmarked,
             'bookmarks' => $bookmarks,
+        ]);
+    }
+
+    /**
+     * POST /api/margin-notes
+     */
+    public function createMarginNote(Request $request): JsonResponse
+    {
+        $user = $this->resolveCurrentUser($request);
+        if (!$user) {
+            return response()->json(['message' => 'Faça login para salvar notas à margem.'], 401);
+        }
+
+        $validated = $request->validate([
+            'target_type' => 'required|in:WORK,TOPIC,SERIES_ENTRY',
+            'target_id' => 'required|integer|min:1',
+            'quote_excerpt' => 'nullable|string|max:500',
+            'note_body' => 'required|string|max:2000',
+        ]);
+
+        $note = UserMarginNote::create([
+            'user_id' => $user->id,
+            'target_type' => $validated['target_type'],
+            'target_id' => $validated['target_id'],
+            'quote_excerpt' => $validated['quote_excerpt'] ?? null,
+            'note_body' => trim($validated['note_body']),
+        ]);
+
+        return response()->json([
+            'note' => $note,
+        ], 201);
+    }
+
+    /**
+     * DELETE /api/margin-notes/{id}
+     */
+    public function deleteMarginNote(Request $request, int $id): JsonResponse
+    {
+        $user = $this->resolveCurrentUser($request);
+        if (!$user) {
+            return response()->json(['message' => 'Não autenticado.'], 401);
+        }
+
+        $note = UserMarginNote::where('user_id', $user->id)->findOrFail($id);
+        $note->delete();
+
+        return response()->json([
+            'deleted' => true,
+            'id' => $id,
         ]);
     }
 
