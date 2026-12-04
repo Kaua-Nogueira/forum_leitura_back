@@ -11,9 +11,11 @@ use App\Models\ModerationLog;
 use App\Models\PlatformSetting;
 use App\Models\ReadingSeries;
 use App\Models\SeriesEntry;
+use App\Models\SeriesEntryRead;
 use App\Models\Topic;
 use App\Models\Upvote;
 use App\Models\User;
+use App\Models\UserBookmark;
 use App\Models\UserFollow;
 use App\Models\UserNotification;
 use App\Models\Work;
@@ -180,6 +182,20 @@ class PlatformController extends Controller
                 ->get()
             : collect([]);
 
+        $bookmarks = ($currentUser && Schema::hasTable('user_bookmarks'))
+            ? UserBookmark::where('user_id', $currentUser->id)
+                ->orderByDesc('created_at')
+                ->get(['target_type', 'target_id'])
+            : collect([]);
+
+        $readSeriesEntryIds = ($currentUser && Schema::hasTable('series_entry_reads'))
+            ? SeriesEntryRead::where('user_id', $currentUser->id)
+                ->pluck('series_entry_id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all()
+            : [];
+
         return response()->json([
             'categories' => $categories,
             'works' => $works,
@@ -193,6 +209,8 @@ class PlatformController extends Controller
             'user_follows' => $userFollows,
             'direct_messages' => $directMessages,
             'notifications' => $notifications,
+            'bookmarks' => $bookmarks,
+            'read_series_entry_ids' => $readSeriesEntryIds,
         ]);
     }
 
@@ -216,9 +234,11 @@ class PlatformController extends Controller
             'media_type' => 'nullable|string|max:32',
             'release_year' => 'nullable|integer',
             'category_id' => 'required|exists:categories,id',
-            'cover_url' => 'nullable|string|max:1024',
+            'cover_url' => 'nullable|string',
             'synopsis' => 'required|string',
             'notable_quotes' => 'nullable|array',
+            'tags' => 'nullable|array',
+            'tags.*' => 'string|max:40',
             'affiliate_url' => 'nullable|string|max:1024',
             'affiliate_cta_label' => 'nullable|string|max:120',
             'affiliate_price_hint' => 'nullable|string|max:120',
@@ -242,10 +262,11 @@ class PlatformController extends Controller
             'release_year' => $validated['release_year'] ?? 1950,
             'category_id' => $validated['category_id'],
             'cover_url' => !empty($validated['cover_url'])
-                ? $validated['cover_url']
+                ? MediaController::persistImageIfDataUrl($validated['cover_url'])
                 : 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=900&q=85',
             'synopsis' => $validated['synopsis'],
             'notable_quotes' => $validated['notable_quotes'] ?? [],
+            'tags' => array_values(array_unique(array_filter(array_map('trim', $validated['tags'] ?? [])))),
             'affiliate_url' => $canSetAffiliate && !empty($validated['affiliate_url']) ? trim($validated['affiliate_url']) : '',
             'affiliate_cta_label' => $canSetAffiliate && !empty($validated['affiliate_cta_label']) ? $validated['affiliate_cta_label'] : 'Adquirir na Amazon',
             'affiliate_price_hint' => $canSetAffiliate && !empty($validated['affiliate_price_hint']) ? $validated['affiliate_price_hint'] : 'Edição Recomendada',
@@ -485,7 +506,10 @@ class PlatformController extends Controller
                 $comment->id,
                 $actionUrl
             );
+            $notifiedIds[] = (int) $targetOwnerId;
         }
+
+        $this->notifyMentions($comment->body, $user, $contextLabel, $actionUrl, $notifiedIds);
 
         $comment->load(['author', 'replies.author']);
 
@@ -688,9 +712,11 @@ class PlatformController extends Controller
             'media_type' => 'nullable|string|max:32',
             'release_year' => 'nullable|integer',
             'category_id' => 'required|exists:categories,id',
-            'cover_url' => 'nullable|string|max:1024',
+            'cover_url' => 'nullable|string',
             'synopsis' => 'required|string',
             'notable_quotes' => 'nullable|array',
+            'tags' => 'nullable|array',
+            'tags.*' => 'string|max:40',
             'publisher_or_studio' => 'nullable|string|max:160',
         ]);
 
@@ -703,9 +729,14 @@ class PlatformController extends Controller
             'media_type' => $validated['media_type'] ?? $work->media_type,
             'release_year' => $validated['release_year'] ?? $work->release_year,
             'category_id' => $validated['category_id'],
-            'cover_url' => !empty($validated['cover_url']) ? $validated['cover_url'] : $work->cover_url,
+            'cover_url' => !empty($validated['cover_url'])
+                ? MediaController::persistImageIfDataUrl($validated['cover_url'])
+                : $work->cover_url,
             'synopsis' => $validated['synopsis'],
             'notable_quotes' => $validated['notable_quotes'] ?? $work->notable_quotes,
+            'tags' => array_key_exists('tags', $validated)
+                ? array_values(array_unique(array_filter(array_map('trim', $validated['tags'] ?? []))))
+                : $work->tags,
             'publisher_or_studio' => $validated['publisher_or_studio'] ?? $work->publisher_or_studio,
             'status' => $newStatus,
         ]);
@@ -834,5 +865,88 @@ class PlatformController extends Controller
                 ? 'Ensaio atualizado e reenviado para revisão da moderação!'
                 : 'Ensaio atualizado com sucesso!',
         ]);
+    }
+
+    /**
+     * POST /api/bookmarks/toggle
+     */
+    public function toggleBookmark(Request $request): JsonResponse
+    {
+        $user = $this->resolveCurrentUser($request);
+        if (!$user) {
+            return response()->json(['message' => 'Faça login para salvar em sua Lista de Leitura.'], 401);
+        }
+
+        $validated = $request->validate([
+            'target_type' => 'required|in:WORK,TOPIC,SERIES',
+            'target_id' => 'required|integer|min:1',
+        ]);
+
+        $existing = UserBookmark::where('user_id', $user->id)
+            ->where('target_type', $validated['target_type'])
+            ->where('target_id', $validated['target_id'])
+            ->first();
+
+        if ($existing) {
+            $existing->delete();
+            $bookmarked = false;
+        } else {
+            UserBookmark::create([
+                'user_id' => $user->id,
+                'target_type' => $validated['target_type'],
+                'target_id' => $validated['target_id'],
+            ]);
+            $bookmarked = true;
+        }
+
+        $bookmarks = UserBookmark::where('user_id', $user->id)
+            ->orderByDesc('created_at')
+            ->get(['target_type', 'target_id']);
+
+        return response()->json([
+            'bookmarked' => $bookmarked,
+            'bookmarks' => $bookmarks,
+        ]);
+    }
+
+    /**
+     * Parse @username mentions and notify matching users.
+     */
+    protected function notifyMentions(
+        string $text,
+        User $actor,
+        string $contextLabel,
+        string $actionUrl,
+        array $alreadyNotifiedIds = []
+    ): void {
+        if (!preg_match_all('/@([A-Za-z0-9_.\-]{2,40})/', $text, $matches)) {
+            return;
+        }
+
+        $handles = array_unique(array_map('strtolower', $matches[1]));
+        if (empty($handles)) {
+            return;
+        }
+
+        $mentionedUsers = User::where('is_banned', false)
+            ->whereIn(\Illuminate\Support\Facades\DB::raw('LOWER(username)'), $handles)
+            ->get();
+
+        foreach ($mentionedUsers as $mentioned) {
+            if (in_array((int) $mentioned->id, $alreadyNotifiedIds, true)) {
+                continue;
+            }
+            UserNotification::notify(
+                $mentioned->id,
+                $actor,
+                'MENTION',
+                $actor->name . ' mencionou você em ' . $contextLabel,
+                '“' . Str::limit($text, 140) . '”',
+                'MENTION',
+                $actor->id,
+                $actionUrl
+            );
+            $alreadyNotifiedIds[] = (int) $mentioned->id;
+        }
     }
 }

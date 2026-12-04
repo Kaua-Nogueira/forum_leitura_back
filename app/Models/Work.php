@@ -33,6 +33,7 @@ class Work extends Model
         'status',
         'submitted_by_id',
         'moderation_note',
+        'tags',
     ];
 
     protected function casts(): array
@@ -40,6 +41,7 @@ class Work extends Model
         return [
             'release_year' => 'integer',
             'notable_quotes' => 'array',
+            'tags' => 'array',
             'affiliate_clicks_count' => 'integer',
             'is_featured' => 'boolean',
             'editorial_rating' => 'float',

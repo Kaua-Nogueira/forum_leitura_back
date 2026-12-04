@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\ModerationController;
 use App\Http\Controllers\Api\PlatformController;
 use App\Http\Controllers\Api\SeriesController;
@@ -46,6 +47,12 @@ Route::delete('/series/{id}', [SeriesController::class, 'destroy']);
 Route::post('/series/{id}/entries', [SeriesController::class, 'storeEntry']);
 Route::match(['PUT', 'PATCH'], '/series/{seriesId}/entries/{entryId}', [SeriesController::class, 'updateEntry']);
 Route::delete('/series/{seriesId}/entries/{entryId}', [SeriesController::class, 'destroyEntry']);
+Route::post('/series/{seriesId}/entries/{entryId}/toggle-read', [SeriesController::class, 'toggleEntryRead']);
+
+// Mídia & Lista de Leitura (Bookmarks)
+Route::post('/media/upload', [MediaController::class, 'upload']);
+Route::get('/media/{filename}', [MediaController::class, 'show']);
+Route::post('/bookmarks/toggle', [PlatformController::class, 'toggleBookmark']);
 
 // Rede Social (Seguir Pessoas) & Chat Privado (Mensagens Diretas)
 Route::get('/social/overview', [SocialChatController::class, 'overview']);

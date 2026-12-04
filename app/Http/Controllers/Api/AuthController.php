@@ -354,10 +354,14 @@ class AuthController extends Controller
         ];
 
         if (array_key_exists('avatar_url', $validated)) {
-            $updateData['avatar_url'] = $validated['avatar_url'] ?: null;
+            $updateData['avatar_url'] = $validated['avatar_url']
+                ? MediaController::persistImageIfDataUrl($validated['avatar_url'])
+                : null;
         }
         if (array_key_exists('cover_url', $validated)) {
-            $updateData['cover_url'] = $validated['cover_url'] ?: null;
+            $updateData['cover_url'] = $validated['cover_url']
+                ? MediaController::persistImageIfDataUrl($validated['cover_url'])
+                : null;
         }
         if (! empty($validated['dm_policy'])) {
             $updateData['dm_policy'] = $validated['dm_policy'];

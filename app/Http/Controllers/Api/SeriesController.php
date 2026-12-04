@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ReadingSeries;
 use App\Models\SeriesEntry;
+use App\Models\SeriesEntryRead;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -58,7 +59,7 @@ class SeriesController extends Controller
             'description' => 'required|string',
             'book_title' => 'nullable|string|max:255',
             'book_author' => 'nullable|string|max:255',
-            'cover_url' => 'nullable|string|max:1024',
+            'cover_url' => 'nullable|string',
             'cadence_label' => 'nullable|string|max:80',
             'category_id' => 'required|exists:categories,id',
             'work_id' => 'nullable|exists:works,id',
@@ -74,7 +75,7 @@ class SeriesController extends Controller
             'book_title' => $validated['book_title'] ?? null,
             'book_author' => $validated['book_author'] ?? null,
             'cover_url' => !empty($validated['cover_url'])
-                ? $validated['cover_url']
+                ? MediaController::persistImageIfDataUrl($validated['cover_url'])
                 : 'https://images.unsplash.com/photo-1457369804613-52c61a468e7d?auto=format&fit=crop&w=900&q=85',
             'cadence_label' => !empty($validated['cadence_label']) ? $validated['cadence_label'] : 'Publicação Diária',
             'category_id' => $validated['category_id'],
@@ -126,12 +127,16 @@ class SeriesController extends Controller
             'description' => 'sometimes|required|string',
             'book_title' => 'nullable|string|max:255',
             'book_author' => 'nullable|string|max:255',
-            'cover_url' => 'nullable|string|max:1024',
+            'cover_url' => 'nullable|string',
             'cadence_label' => 'nullable|string|max:80',
             'category_id' => 'sometimes|required|exists:categories,id',
             'work_id' => 'nullable|exists:works,id',
             'status' => 'nullable|in:ACTIVE,COMPLETED,ARCHIVED,ONGOING,PAUSED',
         ]);
+
+        if (array_key_exists('cover_url', $validated) && !empty($validated['cover_url'])) {
+            $validated['cover_url'] = MediaController::persistImageIfDataUrl($validated['cover_url']);
+        }
 
         $series->update($validated);
         $series->load(['category', 'work', 'author', 'entries.author', 'entries.comments.author', 'entries.comments.replies.author']);
@@ -344,6 +349,48 @@ class SeriesController extends Controller
             'entry_id' => $entryId,
             'log' => $log,
             'message' => 'Nota excluída com sucesso.',
+        ]);
+    }
+
+    /**
+     * POST /api/series/{seriesId}/entries/{entryId}/toggle-read
+     */
+    public function toggleEntryRead(Request $request, int $seriesId, int $entryId): JsonResponse
+    {
+        $user = $this->resolveCurrentUser($request);
+        if (!$user) {
+            return response()->json(['message' => 'Faça login para registrar seu progresso de leitura.'], 401);
+        }
+
+        $entry = SeriesEntry::where('series_id', $seriesId)->findOrFail($entryId);
+
+        $existing = SeriesEntryRead::where('user_id', $user->id)
+            ->where('series_entry_id', $entry->id)
+            ->first();
+
+        if ($existing) {
+            $existing->delete();
+            $isRead = false;
+        } else {
+            SeriesEntryRead::create([
+                'user_id' => $user->id,
+                'series_id' => $seriesId,
+                'series_entry_id' => $entry->id,
+                'read_at' => now(),
+            ]);
+            $isRead = true;
+        }
+
+        $readIds = SeriesEntryRead::where('user_id', $user->id)
+            ->pluck('series_entry_id')
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
+        return response()->json([
+            'is_read' => $isRead,
+            'series_entry_id' => $entry->id,
+            'read_series_entry_ids' => $readIds,
         ]);
     }
 }
